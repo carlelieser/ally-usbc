@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="typec", KERNEL=="port0-partner", RUN+="/usr/bin/systemctl --no-block start ally-usbc-swap.service"

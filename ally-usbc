@@ -1,0 +1,141 @@
+#!/bin/bash
+# ROG Ally (RC71L) USB-C power fixes
+# SPDX-License-Identifier: GPL-2.0
+BASE=/etc/ally-usbc
+DOCKS=$BASE/docks.conf
+PORT=/sys/class/typec/port0
+DRV=/sys/bus/platform/drivers/ucsi_acpi
+PD=/sys/class/firmware-attributes/asus-armoury/attributes/charge_mode/current_value
+KVER=$(uname -r)
+KO=$BASE/$KVER/ally_usbc.ko
+KEY=$BASE/key/signing.key
+CERT=$BASE/key/signing.der
+MOK_PW=allyusbc   # one-time code for the enrollment screen, not a secret
+
+die(){ echo "ally-usbc: $*" >&2; exit 1; }
+need_root(){ [ "$EUID" = 0 ] || die "run this with sudo"; }
+get(){ cat "$1" 2>/dev/null; }
+drawing(){ [ "$(get $PD || echo 0)" != 0 ] || grep -qs '\[sink\]' $PORT/power_role; }
+
+# USB hubs plugged directly into the Ally, as vendor:product:revision
+hubs(){
+  local d
+  for d in /sys/bus/usb/devices/*-*; do
+    [[ ${d##*/} =~ ^[0-9]+-[0-9]+$ ]] && [ "$(get "$d/bDeviceClass")" = 09 ] || continue
+    echo "$(get "$d/idVendor"):$(get "$d/idProduct"):$(get "$d/bcdDevice")"
+  done
+}
+known_dock(){
+  local h
+  for h in $(hubs); do sed 's/#.*//' $DOCKS 2>/dev/null | grep -qw -- "$h" && return 0; done
+  return 1
+}
+
+build(){
+  local src t
+  for src in /usr/src/kernels/$KVER /lib/modules/$KVER/build ""; do [ -f "$src/Makefile" ] && break; done
+  [ -n "$src" ] || die "kernel headers for $KVER not found"
+  t=$(mktemp -d) || die "no temporary folder"
+  cp $BASE/src/{ally_usbc.c,Makefile} "$t"
+  if ! make -C "$src" M="$t" modules >"$t/log" 2>&1; then tail -20 "$t/log" >&2; rm -rf "$t"; die "module build failed for $KVER"; fi
+  if [ -f "$KEY" ]; then
+    "$src/scripts/sign-file" sha512 "$KEY" "$CERT" "$t/ally_usbc.ko" || { rm -rf "$t"; die "could not sign the module"; }
+  fi
+  install -D -m644 "$t/ally_usbc.ko" "$KO" || die "could not save the module"
+  command -v restorecon >/dev/null && restorecon -RF $BASE
+  rm -rf "$t"
+  echo "Module built for $KVER"
+}
+
+# Only needed when Secure Boot makes the kernel refuse unsigned modules.
+setup_signing(){
+  local h
+  command -v openssl >/dev/null && command -v mokutil >/dev/null || die "openssl and mokutil are needed for Secure Boot"
+  if [ ! -f "$KEY" ]; then
+    install -d -m700 $BASE/key
+    (umask 077; openssl req -new -x509 -newkey rsa:4096 -sha512 -nodes -days 36500 -subj "/CN=ally-usbc module signing/" \
+      -addext "basicConstraints=critical,CA:FALSE" -addext "keyUsage=digitalSignature" -addext "extendedKeyUsage=codeSigning" \
+      -outform DER -keyout "$KEY" -out "$CERT" 2>/dev/null) || { rm -rf $BASE/key; die "could not create a signing key"; }
+  fi
+  build
+  h=$(mktemp) && mokutil --generate-hash=$MOK_PW > "$h" && mokutil --import "$CERT" --hash-file "$h" || { rm -f "$h"; die "could not request key approval"; }
+  rm -f "$h"
+  cat <<MSG
+
+Secure Boot is on, so Bazzite needs your approval to load the module.
+Reboot, and on the blue screen choose:
+  Enroll MOK > Continue > Yes, then enter: $MOK_PW
+MSG
+}
+
+case "$1" in
+setup-signing) need_root; setup_signing ;;
+build) need_root; build ;;
+start)
+  need_root
+  [ -f "$KO" ] || build
+  modprobe asus_nb_wmi
+  if [ ! -d /sys/module/ally_usbc ] && ! err=$(LC_ALL=C insmod "$KO" 2>&1); then
+    echo "$err" >&2
+    # 3 tells the installer the module was refused because of signing
+    grep -qiE 'required key|key was rejected|not permitted' <<<"$err" && exit 3
+    die "module did not load"
+  fi
+  modprobe ucsi_acpi || die "USB-C driver did not load"
+  [ -e $DRV/USBC000:00 ] || echo USBC000:00 > $DRV/bind || die "USB-C driver did not connect"
+  # Deliberately no "stop": turning this driver off has left the controller unresponsive.
+  ;;
+swap)
+  need_root
+  sleep 6
+  [ -e $PORT-partner ] || exit 0
+  drawing && { echo "Receiving power"; exit 0; }
+  [ "$(get $PORT/power_operation_mode)" = usb_power_delivery ] && [ "$(get $PORT-partner/supports_usb_power_delivery)" = yes ] ||
+    { echo "No USB Power Delivery, skipped"; exit 0; }
+  known_dock || { echo "Dock not registered, skipped"; exit 0; }
+  echo sink > $PORT/power_role
+  for i in {1..12}; do
+    sleep 1
+    [ "$(get $PD || echo 0)" != 0 ] && { echo "Power role swapped, receiving power"; exit 0; }
+  done
+  echo "Power role swap failed"
+  ;;
+register-dock)
+  need_root
+  found=$(hubs); [ -n "$found" ] || die "no dock connected"
+  for h in $found; do
+    if grep -qsw -- "$h" $DOCKS; then echo "Already registered: $h"; else echo "$h" >> $DOCKS; echo "Registered: $h"; fi
+  done
+  ;;
+status)
+  row(){ printf '%-13s%s\n' "$1" "$2"; }
+  pick(){ if "${@:3}"; then echo "$1"; else echo "$2"; fi; }
+  dock="not connected"
+  [ -z "$(hubs)" ] || dock="$(hubs | paste -sd' '), $(pick registered "not registered" known_dock)"
+  battery=$(get /sys/class/power_supply/BAT0/status)
+  limit=$(get /sys/class/power_supply/BAT0/charge_control_end_threshold)
+  row Device "$(get /sys/class/dmi/id/product_name)"
+  row BIOS "$(get /sys/class/dmi/id/bios_version)"
+  row OS "$(. /etc/os-release; echo "$NAME ${OSTREE_VERSION:-$VERSION}" | tr -d "'")"
+  row Kernel "$KVER"
+  echo
+  row Module "$(pick loaded "not loaded" [ -d /sys/module/ally_usbc ])"
+  row Driver "$(pick connected "not connected" [ -e $PORT ])"
+  row Dock "$dock"
+  row "USB-C power" "$(pick receiving "not receiving" drawing)"
+  row "AC adapter" "$(pick online offline [ "$(get /sys/class/power_supply/AC0/online)" = 1 ])"
+  row Battery "$(get /sys/class/power_supply/BAT0/capacity)%, ${battery,,}${limit:+ (limit $limit%)}"
+  log=$(journalctl -b -u ally-usbc-swap -t ally-usbc -o short --no-hostname --no-pager -q 2>/dev/null | tail -10 | sed -E 's/ally-usbc\[[0-9]+\]: / /')
+  [ -z "$log" ] || printf '\n%s\n' "$log"
+  ;;
+help|-h|--help|"")
+  cat <<'HELP'
+Usage: ally-usbc <command>
+
+  status          Show device, dock and power status
+  register-dock   Register the connected dock (requires sudo)
+  help            Show this help
+HELP
+  ;;
+*) echo "ally-usbc: unknown command: $1" >&2; exit 2 ;;
+esac

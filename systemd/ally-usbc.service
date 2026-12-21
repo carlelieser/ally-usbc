@@ -1,0 +1,13 @@
+[Unit]
+Description=ROG Ally RC71L USB-C power fixes
+ConditionPathExists=/sys/bus/platform/devices/USBC000:00
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ally-usbc start
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=ROG Ally RC71L draw power from a reconnected dock
+ConditionPathExists=/sys/class/typec/port0/power_role
+After=suspend.target hibernate.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ally-usbc swap
+TimeoutStartSec=60
+
+[Install]
+WantedBy=suspend.target hibernate.target suspend-then-hibernate.target
