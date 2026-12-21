@@ -1,8 +1,8 @@
 # ally-usbc
 
-A kernel module and service that fix USB-C dock charging on the 2023 ASUS ROG Ally (RC71L) on Bazzite.
+Fixes USB-C dock charging on the ROG Ally.
 
-It fixes two problems with some USB-C docks:
+A kernel module for the 2023 model (RC71L) running Bazzite. It solves two problems:
 
 - **The dock charges the Ally, but Bazzite says it's on battery.** This also limits your performance settings.
 - **After you replug the dock, it doesn't charge** until you reset the dock's power.
