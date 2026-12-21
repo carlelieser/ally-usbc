@@ -128,12 +128,24 @@ status)
   log=$(journalctl -b -u ally-usbc-swap -t ally-usbc -o short --no-hostname --no-pager -q 2>/dev/null | tail -10 | sed -E 's/ally-usbc\[[0-9]+\]: / /')
   [ -z "$log" ] || printf '\n%s\n' "$log"
   ;;
+uninstall)
+  need_root
+  # Disabled, not stopped: the USB-C driver has to stay on until shutdown.
+  systemctl disable -q ally-usbc.service ally-usbc-swap.service
+  rm -rf $BASE
+  rm -f /etc/systemd/system/ally-usbc{,-swap}.service /etc/udev/rules.d/90-ally-usbc.rules /usr/local/bin/ally-usbc
+  command -v semanage >/dev/null && semanage fcontext -d '/etc/ally-usbc/[^/]+/ally_usbc\.ko' >/dev/null 2>&1
+  systemctl daemon-reload; udevadm control --reload
+  echo "Uninstalled. Reboot for changes to take effect."
+  exit 0
+  ;;
 help|-h|--help|"")
   cat <<'HELP'
 Usage: ally-usbc <command>
 
   status          Show device, dock and power status
   register-dock   Register the connected dock (requires sudo)
+  uninstall       Remove ally-usbc (requires sudo)
   help            Show this help
 HELP
   ;;

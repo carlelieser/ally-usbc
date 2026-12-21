@@ -10,6 +10,12 @@ A kernel module for the 2023 model (RC71L) running Bazzite. It solves two proble
 ## Install
 
 ```
+curl -fsSL https://raw.githubusercontent.com/carlelieser/ally-usbc/main/install.sh | sudo bash
+```
+
+Or clone the repository:
+
+```
 git clone https://github.com/carlelieser/ally-usbc
 cd ally-usbc
 sudo ./install.sh
@@ -25,12 +31,13 @@ After a replug, charging should start immediately. If it doesn't, allow about 20
 |---|---|
 | `ally-usbc status` | Shows device, dock and power status |
 | `sudo ally-usbc register-dock` | Registers the connected dock |
+| `sudo ally-usbc uninstall` | Removes ally-usbc |
 | `ally-usbc help` | Lists the commands |
 
 ## Uninstall
 
 ```
-sudo ./uninstall.sh
+sudo ally-usbc uninstall
 ```
 
 Then reboot for changes to take effect.

@@ -1,15 +1,23 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0
 # DESTDIR=/some/folder installs the files there only, for testing.
-set -e
-cd "$(dirname "$(readlink -f "$0")")"
+set -eo pipefail
+# In a function so a partial download never runs
+main(){
 D=${DESTDIR:-}
 fail(){ echo "Not installed: $*" >&2; exit 1; }
 [ "$(cat /sys/class/dmi/id/board_name)" = RC71L ] || fail "this is only for the 2023 ROG Ally (RC71L)."
 if [ -z "$D" ]; then
   [ "$EUID" = 0 ] || fail "run it with sudo."
 fi
-for c in make gcc insmod; do command -v $c >/dev/null || fail "$c is missing."; done
+for c in make gcc insmod curl tar; do command -v $c >/dev/null || fail "$c is missing."; done
+# Run from a clone, or fetch the files when piped from curl
+src=$(dirname "$(readlink -f "${BASH_SOURCE[0]:-/nonexistent/x}")")
+if [ ! -f "$src/module/ally_usbc.c" ]; then
+  src=$(mktemp -d); trap 'rm -rf "$src"' EXIT
+  curl -fsSL https://github.com/carlelieser/ally-usbc/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C "$src" || fail "download failed."
+fi
+cd "$src"
 install -D -m644 module/ally_usbc.c "$D/etc/ally-usbc/src/ally_usbc.c"
 install -D -m644 module/Makefile "$D/etc/ally-usbc/src/Makefile"
 [ -e "$D/etc/ally-usbc/docks.conf" ] || install -D -m644 config/docks.conf "$D/etc/ally-usbc/docks.conf"
@@ -32,3 +40,5 @@ if ! systemctl start ally-usbc.service; then
   exit 0
 fi
 echo "Installed"; echo; /usr/local/bin/ally-usbc status
+}
+main "$@"
