@@ -32,7 +32,7 @@ fi
 rm -f "/etc/ally-usbc/$(uname -r)/ally_usbc.ko"
 /usr/local/bin/ally-usbc build
 systemctl daemon-reload; udevadm control --reload
-systemctl enable ally-usbc.service ally-usbc-swap.service
+systemctl enable -q ally-usbc.service ally-usbc-swap.service
 /usr/local/bin/ally-usbc register-dock || true
 if ! systemctl start ally-usbc.service; then
   [ "$(systemctl show -p ExecMainStatus --value ally-usbc.service)" = 3 ] || fail "the service did not start. See: journalctl -b -u ally-usbc"
